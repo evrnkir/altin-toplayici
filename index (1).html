@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Altın Toplayıcı 3D</title>
+<meta name="claude:search" content="Tarayıcıda oynanan 3D arcade oyunu. Mavi topla altın paraları topla, kafası fotoğraf kaplı öfkeli adamlardan kaç, kasaların üstüne zıpla. Adamlar zamanla öfkelenir, kafaları büyüyüp küçülür ve hırlarlar. Üç harita, ses efektleri, klavye ve telefonda joystick ile dokunmatik kontrol. Coin collector, Three.js mini oyun.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#cfe9f7;--fg:#12232f;--panel:rgba(255,255,255,.9);--btn:#12232f;--btn-fg:#ffffff;--gold:#c98a00;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1a24;--fg:#eaf2f8;--panel:rgba(22,36,48,.92);--btn:#f2c14e;--btn-fg:#12232f;--gold:#f2c14e}}
+:root[data-theme="dark"]{--bg:#0d1a24;--fg:#eaf2f8;--panel:rgba(22,36,48,.92);--btn:#f2c14e;--btn-fg:#12232f;--gold:#f2c14e}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:Georgia,"Times New Roman",serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#game{position:relative;width:100%;height:100%}
+canvas{display:block;width:100%;height:100%}
+#hud{position:absolute;top:12px;left:14px;font-size:1.25rem;font-weight:bold;background:var(--panel);padding:6px 14px;border-radius:8px;pointer-events:none}
+#hud span{color:var(--gold)}
+#mute{position:absolute;top:12px;right:14px;font-size:1.2rem;background:var(--panel);border:0;border-radius:8px;padding:6px 10px;cursor:pointer}
+#jump{position:absolute;right:18px;bottom:22px;width:78px;height:78px;border-radius:50%;border:0;font:inherit;font-weight:bold;background:var(--btn);color:var(--btn-fg);opacity:.85;touch-action:none}
+#overlay{position:absolute;inset:0;display:flex;padding:16px;overflow-y:auto}
+#card{background:var(--panel);padding:24px 28px;border-radius:12px;max-width:380px;margin:auto;text-align:center;line-height:1.5}
+#card h1{margin:0 0 8px;font-size:1.8rem}
+#card p{margin:6px 0}
+#maps{display:flex;gap:8px;justify-content:center;margin-top:10px}
+#maps button{padding:6px 14px;font:inherit;border:2px solid var(--fg);background:transparent;color:var(--fg);border-radius:8px;cursor:pointer}
+#maps button[aria-pressed="true"]{background:var(--fg);color:var(--bg)}
+#btn{margin-top:14px;padding:12px 28px;font:inherit;font-size:1.1rem;font-weight:bold;border:0;border-radius:8px;background:var(--btn);color:var(--btn-fg);cursor:pointer}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+#stick{position:absolute;width:110px;height:110px;margin:-55px 0 0 -55px;border-radius:50%;border:3px solid var(--fg);opacity:.55;display:none;pointer-events:none}
+#knob{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:var(--fg)}
+#hud{left:calc(14px + env(safe-area-inset-left,0px));font-size:1.05rem}
+#mute{right:calc(14px + env(safe-area-inset-right,0px));padding:10px 14px}
+#jump{width:92px;height:92px;right:calc(20px + env(safe-area-inset-right,0px));bottom:28px;font-size:1.05rem}
+@media (hover:hover) and (pointer:fine){#jump{display:none}}
+@media (max-height:480px){#card{padding:12px 18px}#card h1{font-size:1.3rem;margin-bottom:4px}#card p{margin:3px 0;font-size:.9rem}#btn{margin-top:8px;padding:8px 22px}}
+</style>
+</head>
+<body>
+<div id="game">
+  <div id="hud">Skor: <span id="score">0</span> &nbsp; En iyi: <span id="best">0</span></div>
+  <button id="mute" aria-label="Sesi aç veya kapat">🔊</button>
+  <button id="jump">Zıpla</button>
+  <div id="stick"><div id="knob"></div></div>
+  <div id="overlay"><div id="card">
+    <h1 id="title">Altın Toplayıcı</h1>
+    <p id="msg">Altınları topla, kafası fotoğrafı olan adamlardan kaç. Küplerin ve kasaların üstünden zıplayabilirsin. Adamlar her saniye biraz daha kızar!</p>
+    <p>WASD / oklar: hareket, Boşluk: zıpla, M: ses. Telefonda ekrana dokunup sürükle (joystick belirir), sağ alttaki düğmeyle zıpla. Yatay tutmak daha rahat.</p>
+    <div id="maps"></div>
+    <button id="btn">Başla</button>
+  </div></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+const wrap=$('game'),scoreEl=$('score'),bestEl=$('best'),overlay=$('overlay'),titleEl=$('title'),msgEl=$('msg'),btn=$('btn'),mapsEl=$('maps'),muteBtn=$('mute');
+
+/* Ses: dosya yok, tarayıcının kendi sentezleyicisiyle üretiyoruz */
+let AC=null,muted=false;
+function snd(f1,f2,dur,type,vol){
+  if(muted||!AC)return;
+  const o=AC.createOscillator(),g=AC.createGain(),t=AC.currentTime;
+  o.type=type;o.frequency.setValueAtTime(f1,t);o.frequency.exponentialRampToValueAtTime(f2,t+dur);
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+dur);
+}
+function toggleMute(){muted=!muted;muteBtn.textContent=muted?'🔇':'🔊';}
+muteBtn.addEventListener('click',toggleMute);
+
+/* Haritalar: g=zemin rengi, s=gökyüzü, o=engeller [x,z,genişlik,derinlik,yükseklik] */
+const MAPS=[
+ {n:'Çayır',g:0x5fae5b,s:0x9ad4ff,c:0x9c6b3f,o:[[-5,-4,2,2,1],[5,3,2,2,1],[0,6,3,1,1],[-6,6,1.5,1.5,1.5]]},
+ {n:'Çöl',g:0xe0c070,s:0xffc98a,c:0xb0703a,o:[[0,-4,2,2,1.5],[0,4,2,2,1.5],[-7,-7,1.5,1.5,1.5],[7,-7,1.5,1.5,1.5],[-7,7,1.5,1.5,1.5],[7,7,1.5,1.5,1.5]]},
+ {n:'Kar',g:0xeaf4fb,s:0xbfd8ee,c:0x6f8fb0,o:[[-4,0,1,10,1],[4,0,1,10,1],[0,-8,6,1,1],[0,8,6,1,1]]}
+];
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x9ad4ff);
+scene.fog=new THREE.Fog(0x9ad4ff,22,55);
+const camera=new THREE.PerspectiveCamera(60,1,0.1,100);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5));
+renderer.shadowMap.enabled=true;
+renderer.domElement.style.touchAction='none';
+wrap.insertBefore(renderer.domElement,wrap.firstChild);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x6a8f5a,0.8));
+const sun=new THREE.DirectionalLight(0xffffff,0.8);
+sun.position.set(8,14,6);sun.castShadow=true;
+sun.shadow.camera.left=-14;sun.shadow.camera.right=14;sun.shadow.camera.top=14;sun.shadow.camera.bottom=-14;
+scene.add(sun);
+
+const HALF=12;
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(HALF*2,HALF*2),new THREE.MeshLambertMaterial({color:0x5fae5b}));
+ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+const wallMat=new THREE.MeshLambertMaterial({color:0x8a6d4b});
+[[0,-HALF,HALF*2+1,1],[0,HALF,HALF*2+1,1],[-HALF,0,1,HALF*2+1],[HALF,0,1,HALF*2+1]].forEach(w=>{
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w[2],0.8,w[3]),wallMat);m.position.set(w[0],0.4,w[1]);scene.add(m);
+});
+
+let obs=[],obsMeshes=[];
+function buildMap(i){
+  const M=MAPS[i];
+  obsMeshes.forEach(m=>scene.remove(m));obsMeshes=[];obs=[];
+  scene.background.set(M.s);scene.fog.color.set(M.s);ground.material.color.set(M.g);
+  M.o.forEach(([x,z,w,d,h])=>{
+    const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color:M.c}));
+    m.position.set(x,h/2,z);m.castShadow=true;m.receiveShadow=true;scene.add(m);obsMeshes.push(m);
+    obs.push({x,z,hw:w/2,hd:d/2,h});
+  });
+}
+/* Daireyi kutudan dışarı iter. Ayak yüksekse kutunun üstüne çıkılır, yüksekliği döndürür. */
+function pushOut(p,r,feet){
+  let top=0;
+  for(const o of obs){
+    const cx=Math.max(o.x-o.hw,Math.min(p.x,o.x+o.hw)),cz=Math.max(o.z-o.hd,Math.min(p.z,o.z+o.hd));
+    const dx=p.x-cx,dz=p.z-cz,d=Math.hypot(dx,dz);
+    if(d<r){
+      if(feet>=o.h-0.4)top=Math.max(top,o.h);
+      else if(d>0.0001){p.x=cx+dx/d*r;p.z=cz+dz/d*r;}
+      else p.x+=r;
+    }
+  }
+  return top;
+}
+
+const player=new THREE.Mesh(new THREE.SphereGeometry(0.5,24,16),new THREE.MeshLambertMaterial({color:0x2d6cdf}));
+player.position.y=0.5;player.castShadow=true;scene.add(player);
+let vy=0,onGround=true,jumpReq=false;
+
+const coinGeo=new THREE.CylinderGeometry(0.35,0.35,0.1,24);coinGeo.rotateX(Math.PI/2);
+const coin=new THREE.Mesh(coinGeo,new THREE.MeshLambertMaterial({color:0xffc400,emissive:0x553d00}));
+coin.castShadow=true;scene.add(coin);
+
+const enemyGeo=new THREE.BoxGeometry(0.85,0.85,0.85),torsoGeo=new THREE.BoxGeometry(0.8,0.8,0.42),limbGeo=new THREE.BoxGeometry(0.28,0.7,0.28),shirtMat=new THREE.MeshLambertMaterial({color:0x9b1c2a}),pantsMat=new THREE.MeshLambertMaterial({color:0x2b2f45}),enemyTex=new THREE.TextureLoader().load('data:image/jpeg;base64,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'),enemyMat=new THREE.MeshLambertMaterial({map:enemyTex,color:0xff8a84});
+/* İnsan: gövde + fotoğraf kaplı kafa + zıplı kol ve bacaklar */
+function makeHuman(){
+  const g=new THREE.Group(),mk=(geo,mat,x,y,z,p)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.castShadow=true;(p||g).add(m);return m;};
+  const pv=(x,y)=>{const o=new THREE.Group();o.position.set(x,y,0);g.add(o);return o;};
+  mk(torsoGeo,shirtMat,0,1.1,0);
+  g.userData.head=mk(enemyGeo,enemyMat,0,1.9,0);
+  g.userData.legs=[-0.2,0.2].map(x=>{const o=pv(x,0.7);mk(limbGeo,pantsMat,0,-0.35,0,o);return o;});
+  g.userData.arms=[-0.55,0.55].map(x=>{const o=pv(x,1.45);mk(limbGeo,shirtMat,0,-0.35,0,o);return o;});
+  g.scale.setScalar(0.8);return g;
+}
+let enemies=[];
+function addEnemy(){
+  const e=makeHuman();
+  e.position.set((Math.random()<0.5?-1:1)*(HALF-2),0,(Math.random()<0.5?-1:1)*(HALF-2));
+  if(e.position.distanceTo(player.position)<6)e.position.x*=-1;
+  e.userData.ph=Math.random()*6.28;scene.add(e);enemies.push(e);
+}
+function placeCoin(){
+  let x,z;
+  do{x=(Math.random()*2-1)*(HALF-1.5);z=(Math.random()*2-1)*(HALF-1.5);}
+  while(Math.hypot(x-player.position.x,z-player.position.z)<3||obs.some(o=>Math.abs(x-o.x)<o.hw+0.8&&Math.abs(z-o.z)<o.hd+0.8));
+  coin.position.set(x,0.6,z);
+}
+
+let score=0,running=false,mapI=0,bests=[0,0,0],life=0,growlT=2;
+try{bests=MAPS.map((_,i)=>+localStorage.getItem('altin-best-'+i)||0);}catch(e){}
+function reset(){
+  enemies.forEach(e=>scene.remove(e));enemies=[];
+  player.position.set(0,0.5,0);vy=0;score=0;scoreEl.textContent=0;life=0;growlT=2;enemyMat.color.setRGB(1,0.54,0.52);shirtMat.color.setHex(0x9b1c2a);
+  placeCoin();addEnemy();
+}
+function selectMap(i){
+  mapI=i;buildMap(i);
+  [...mapsEl.children].forEach((b,j)=>b.setAttribute('aria-pressed',j===i));
+  bestEl.textContent=bests[i];reset();
+}
+MAPS.forEach((m,i)=>{const b=document.createElement('button');b.textContent=m.n;b.addEventListener('click',()=>selectMap(i));mapsEl.appendChild(b);});
+
+const keys={};let touch=null,touchNow=null;
+window.addEventListener('keydown',e=>{
+  keys[e.code]=true;
+  if(e.code==='KeyM')toggleMute();
+  if(running&&(e.code.startsWith('Arrow')||e.code==='Space'))e.preventDefault();
+  if(e.code==='Space'&&!e.repeat)jumpReq=true;
+});
+window.addEventListener('keyup',e=>{keys[e.code]=false;});
+const cv=renderer.domElement;
+const stick=$('stick'),knob=$('knob');let pid=null;
+function setKnob(){const dx=touchNow.x-touch.x,dy=touchNow.y-touch.y,l=Math.hypot(dx,dy),k=l>50?50/l:1;knob.style.transform='translate('+dx*k+'px,'+dy*k+'px)';}
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointerdown',e=>{
+  if(pid!==null)return;pid=e.pointerId;
+  touch={x:e.clientX,y:e.clientY};touchNow={x:e.clientX,y:e.clientY};
+  if(e.pointerType==='touch'){const r=wrap.getBoundingClientRect();stick.style.left=(e.clientX-r.left)+'px';stick.style.top=(e.clientY-r.top)+'px';stick.style.display='block';setKnob();}
+});
+cv.addEventListener('pointermove',e=>{if(e.pointerId===pid){touchNow={x:e.clientX,y:e.clientY};setKnob();}});
+['pointerup','pointercancel'].forEach(t=>cv.addEventListener(t,e=>{if(e.pointerId===pid){pid=null;touch=null;stick.style.display='none';}}));
+$('jump').addEventListener('pointerdown',e=>{e.preventDefault();jumpReq=true;});
+
+function input(){
+  let x=0,z=0;
+  if(touch){x=(touchNow.x-touch.x)/50;z=(touchNow.y-touch.y)/50;}
+  else{
+    x=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
+    z=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
+  }
+  const l=Math.hypot(x,z);if(l>1){x/=l;z/=l;}
+  return {x,z};
+}
+
+function end(){
+  running=false;snd(300,40,0.5,'sawtooth',0.2);try{navigator.vibrate&&navigator.vibrate(200);}catch(e){}
+  if(score>bests[mapI]){bests[mapI]=score;bestEl.textContent=score;try{localStorage.setItem('altin-best-'+mapI,score)}catch(e){}}
+  titleEl.textContent='Yakalandın!';
+  msgEl.textContent='Skorun: '+score+'. Bu haritadaki en iyi skor: '+bests[mapI]+'. İstersen başka bir harita seç.';
+  btn.textContent='Tekrar oyna';
+  overlay.style.display='flex';
+}
+btn.addEventListener('click',()=>{
+  AC=AC||new (window.AudioContext||window.webkitAudioContext)();AC.resume();
+  reset();running=true;jumpReq=false;overlay.style.display='none';
+});
+
+function resize(){
+  const w=wrap.clientWidth,h=wrap.clientHeight;
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=w<h?80:60;camera.updateProjectionMatrix();
+}
+window.addEventListener('resize',resize);resize();
+
+selectMap(0);
+const clock=new THREE.Clock();
+const camTarget=new THREE.Vector3();
+function loop(){
+  requestAnimationFrame(loop);
+  const dt=Math.min(clock.getDelta(),0.05),t=clock.elapsedTime;
+  coin.rotation.y+=dt*2.5;coin.position.y=0.6+Math.sin(t*3)*0.12;
+  if(running){
+    const v=input(),speed=6,p=player.position;
+    p.x=Math.max(-HALF+1,Math.min(HALF-1,p.x+v.x*speed*dt));
+    p.z=Math.max(-HALF+1,Math.min(HALF-1,p.z+v.z*speed*dt));
+    const top=pushOut(p,0.5,p.y-0.5);
+    if(jumpReq&&onGround){vy=8.5;snd(300,700,0.18,'sine',0.15);}
+    jumpReq=false;
+    vy-=22*dt;p.y+=vy*dt;
+    if(p.y<=0.5+top&&vy<=0){p.y=0.5+top;vy=0;onGround=true;}else onGround=false;
+    player.rotation.x+=v.z*dt*speed*2;player.rotation.z-=v.x*dt*speed*2;
+    life+=dt;const ang=Math.min(life/40,1);
+    const es=Math.min(2.2+score*0.12+ang*1.2,5.4);
+    enemyMat.color.setRGB(1,0.54-0.42*ang,0.52-0.42*ang);shirtMat.color.setRGB(0.6+0.4*ang,0.11-0.08*ang,0.16-0.1*ang);
+    let minD=99;
+    for(const e of enemies){
+      const dx=p.x-e.position.x,dz=p.z-e.position.z,d=Math.hypot(dx,dz)||1;
+      e.position.x+=dx/d*es*dt;e.position.z+=dz/d*es*dt;e.rotation.y=Math.atan2(dx,dz);
+      minD=Math.min(minD,d);
+      const h=e.userData;h.head.scale.setScalar(1+(0.1+0.4*ang)*Math.sin(t*(4+12*ang)+h.ph));
+      const w=Math.sin(t*(7+5*ang)+h.ph)*0.7;h.legs[0].rotation.x=w;h.legs[1].rotation.x=-w;
+      h.arms[0].rotation.x=-1.35+w*0.2;h.arms[1].rotation.x=-1.35-w*0.2;
+      e.rotation.z=Math.sin(t*35+e.userData.ph)*0.12*ang;
+      pushOut(e.position,0.55,-9);
+      if(d<0.95&&p.y-0.5<1.3){end();break;}
+    }
+    growlT-=dt;
+    if(running&&growlT<=0){growlT=2.6-2.0*ang;const near=Math.max(0.25,1-minD/14);snd(120+80*ang,45,0.4,'sawtooth',(0.05+0.09*ang)*near);if(ang>0.5)snd(70,35,0.45,'square',0.05*near);}
+    if(running&&Math.hypot(p.x-coin.position.x,p.z-coin.position.z)<0.9&&Math.abs(p.y-coin.position.y)<1.3){
+      score++;scoreEl.textContent=score;placeCoin();snd(880,1760,0.15,'square',0.08);try{navigator.vibrate&&navigator.vibrate(15);}catch(e){}
+      if(score%8===0&&enemies.length<4)addEnemy();
+    }
+  }
+  camTarget.set(player.position.x*0.8,9,player.position.z*0.8+9);
+  camera.position.lerp(camTarget,Math.min(1,dt*4));
+  camera.lookAt(player.position.x*0.8,0,player.position.z*0.8);
+  renderer.render(scene,camera);
+}
+loop();
+})();
+</script>
+</body>
+</html>
